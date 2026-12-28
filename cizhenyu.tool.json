@@ -4,7 +4,7 @@
   "name": "PageSpeed / Web Perf",
   "category": "seo",
   "tier": "recommended",
-  "description": "Web performance & frontend quality analysis (Google PageSpeed Insights; extensible providers)",
+  "description": "Web performance & frontend quality (Google PageSpeed Insights via shared Ads ADC)",
   "source": {
     "github": "https://github.com/youcizi-art/cizhenyu_pagespeed",
     "defaultRef": "master"
@@ -12,63 +12,25 @@
   "install": {
     "runtime": "python",
     "steps": [],
-    "readyCheck": [
-      "server.py"
+    "readyCheck": ["server.py"]
+  },
+  "auth": {
+    "provider": "google-ads",
+    "enableApis": ["pagespeedonline.googleapis.com"],
+    "requiredScopes": [
+      "openid",
+      "https://www.googleapis.com/auth/cloud-platform"
     ]
   },
   "credentials": {
     "key": "pagespeed",
-    "fields": [
-      {
-        "type": "select",
-        "name": "provider",
-        "label": "Primary provider",
-        "required": true,
-        "default": "google",
-        "tip": "Google PageSpeed Insights is available now. More providers (e.g. Bing) can be added later without changing Agent tool names.",
-        "options": [
-          {
-            "value": "google",
-            "label": "Google PageSpeed Insights",
-            "link": {
-              "label": "PageSpeed Insights",
-              "url": "https://pagespeed.web.dev/"
-            }
-          }
-        ]
-      },
-      {
-        "type": "password",
-        "name": "googleApiKey",
-        "label": "Google Cloud API Key",
-        "required": true,
-        "tip": "Create in Google Cloud Console → Credentials. Enable “PageSpeed Insights API”. Same GCP project / API Key pattern as other Google Cloud API tools; you may also place a shared key at credentials/google/api_key.json.",
-        "link": {
-          "label": "Google Cloud Credentials",
-          "url": "https://console.cloud.google.com/apis/credentials"
-        },
-        "visibleWhen": {
-          "field": "provider",
-          "in": [
-            "google"
-          ]
-        }
-      }
-    ],
+    "fields": [],
     "sidecar": "pagespeed.json"
   },
   "env": [
     {
-      "name": "PAGESPEED_PROVIDER",
-      "fromCredential": "provider"
-    },
-    {
-      "name": "GOOGLE_PSI_API_KEY",
-      "fromCredential": "googleApiKey"
-    },
-    {
-      "name": "GOOGLE_API_KEY",
-      "fromCredential": "googleApiKey"
+      "name": "GOOGLE_APPLICATION_CREDENTIALS",
+      "from": "googleAdsAdcPath"
     },
     {
       "name": "CIZHENYU_AUTH_DIR",
@@ -78,9 +40,7 @@
   "mcp": {
     "transport": "stdio",
     "command": "python",
-    "args": [
-      "server.py"
-    ],
+    "args": ["server.py"],
     "cwd": "."
   },
   "guides": {
@@ -94,31 +54,14 @@
   },
   "health": {
     "requireCredentials": true,
-    "requireReadyFiles": [
-      "server.py"
-    ]
+    "requireReadyFiles": ["server.py"]
   },
   "actions": [],
   "defaultLocale": "en",
   "i18n": {
     "zh-CN": {
       "name": "页面性能 / 前端分析",
-      "description": "网页性能与前端质量分析（Google PageSpeed Insights；可扩展其它 provider）",
-      "fields": {
-        "provider": {
-          "label": "主分析源",
-          "tip": "当前可用 Google PageSpeed Insights。后续可接入 Bing 等，Agent 工具名不变。",
-          "linkLabel": "PageSpeed Insights"
-        },
-        "googleApiKey": {
-          "label": "Google Cloud API Key",
-          "tip": "在 Google Cloud 控制台 → 凭据 创建。需启用「PageSpeed Insights API」。可与其它 Google Cloud API Key 工具共用同一项目/密钥；也可把共享密钥放到 credentials/google/api_key.json。",
-          "linkLabel": "Google Cloud 凭据"
-        }
-      },
-      "options": {
-        "provider.google": "Google PageSpeed Insights"
-      }
+      "description": "网页性能与前端质量（沿用 Google Ads 共用 ADC 调用 PageSpeed Insights）"
     }
   }
 }

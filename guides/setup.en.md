@@ -1,34 +1,21 @@
 # PageSpeed / Web Perf setup
 
-This tool focuses on **web performance and frontend quality**. It currently uses [Google PageSpeed Insights](https://pagespeed.web.dev/) ([API docs](https://developers.google.com/speed/docs/insights/v5/get-started)); more providers (e.g. Bing) can be added later without renaming Agent tools (`perf_analyze`, etc.).
+This is a **protocol tool**. It reuses the **Google Ads shared ADC** via Deploy `auth.provider=google-ads` and calls PageSpeed Insights with an OAuth Bearer token.
 
-## Get a Google Cloud API Key (aligned with other Google tools)
+You do **not** create or paste a Cloud API Key.
 
-PageSpeed Insights needs a **Google Cloud API Key** (not the Ads / GSC OAuth ADC). Prefer the same GCP project you already use:
+## Steps
 
-1. Open [Google Cloud Credentials](https://console.cloud.google.com/apis/credentials) in the **same GCP project** as your other Google APIs (or create one).
-2. Enable **PageSpeed Insights API** in the [API Library](https://console.cloud.google.com/apis/library/pagespeedonline.googleapis.com).
-3. Create credentials → **API key**. Optionally restrict it to PageSpeed Insights API and IP / referrer rules.
-4. In Deploy → Toolbox → PageSpeed / Web Perf → Configure, choose Google as the primary provider, paste the key, and save.
+1. Finish **Google Ads** authorization in the toolbox (shared `ads_adc.json`).
+2. Open this tool → Configure → **One-click ready (reuse Ads)**.  
+   Deploy enables the PageSpeed Insights API and marks this tool verified.
+3. If scopes are insufficient: **Re-authorize** (includes `openid`), finish in the browser, then confirm.
+4. Enable the tool for the Agent and call `perf_analyze` / `perf_analyze_both`.
 
-### Optional shared key
+## Agent tools
 
-To share one key across Google Cloud API-key tools, also write:
-
-`{systemRoot}/credentials/google/api_key.json`
-
-```json
-{ "apiKey": "YOUR_KEY" }
-```
-
-Resolution order: env `GOOGLE_PSI_API_KEY` / `GOOGLE_API_KEY` → `pagespeed.json` → `google/api_key.json`.
-
-> Ads / GSC / GA use OAuth ADC — a different credential type. What you reuse here is the **GCP project and Cloud Console workflow**.
-
-## Usage
-
-After install + enable, the Agent can call:
-
-- `perf_list_providers` — list wired providers
-- `perf_analyze` — analyze one URL (mobile / desktop; performance / a11y / best-practices / seo)
-- `perf_analyze_both` — mobile + desktop in one shot (like the public PageSpeed UI)
+| Tool | Purpose |
+|------|---------|
+| `perf_list_providers` | Providers + ADC status |
+| `perf_analyze` | Analyze one URL |
+| `perf_analyze_both` | mobile + desktop |

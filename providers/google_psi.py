@@ -1,13 +1,9 @@
-"""Google PageSpeed Insights API v5 provider.
+"""Google PageSpeed Insights API v5 — 沿用 Ads 共用 ADC（OAuth Bearer）。
 
-文档: https://developers.google.com/speed/docs/insights/v5/get-started
-控制台: https://pagespeed.web.dev/
-
-API Key 解析顺序（与其它 Google Cloud API Key 工具可共用）:
-  1. GOOGLE_PSI_API_KEY / PAGESPEED_GOOGLE_API_KEY
-  2. GOOGLE_API_KEY（通用 Google Cloud API Key）
-  3. CIZHENYU_AUTH_DIR/pagespeed.json → googleApiKey / apiKey
-  4. CIZHENYU_AUTH_DIR/google/api_key.json → apiKey（跨工具共享）
+鉴权：
+  1. GOOGLE_APPLICATION_CREDENTIALS / CIZHENYU_GOOGLE_ADC → ads_adc.json
+  2. CIZHENYU_AUTH_DIR/google/ads_adc.json
+禁止粘贴 / 自动签发 Cloud API Key。
 """
 
 from __future__ import annotations
@@ -33,8 +29,6 @@ from .base import (
 )
 
 API_ENDPOINT = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed"
-
-# Lab 核心指标（与 pagespeed.web.dev 对齐）
 CORE_METRIC_IDS = (
     "first-contentful-paint",
     "largest-contentful-paint",
@@ -57,54 +51,52 @@ def _auth_dir() -> Path | None:
     return None
 
 
-def _read_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8-sig"))
-
-
-def resolve_api_key() -> str:
-    for env_name in (
-        "GOOGLE_PSI_API_KEY",
-        "PAGESPEED_GOOGLE_API_KEY",
-        "GOOGLE_API_KEY",
-    ):
-        val = os.environ.get(env_name, "").strip()
-        if val:
-            return val
-
+def adc_path() -> Path:
+    for env_name in ("GOOGLE_APPLICATION_CREDENTIALS", "CIZHENYU_GOOGLE_ADC"):
+        raw = os.environ.get(env_name, "").strip()
+        if raw and Path(raw).is_file():
+            return Path(raw)
     base = _auth_dir()
-    if not base:
-        raise GooglePsiError(
-            "未配置 Google PageSpeed API Key（GOOGLE_PSI_API_KEY / CIZHENYU_AUTH_DIR）"
-        )
-
-    pagespeed_path = base / "pagespeed.json"
-    if pagespeed_path.is_file():
-        conf = _read_json(pagespeed_path)
-        key = (
-            conf.get("googleApiKey")
-            or conf.get("apiKey")
-            or conf.get("api_key")
-            or ""
-        ).strip()
-        if key:
-            return key
-
-    shared = base / "google" / "api_key.json"
-    if shared.is_file():
-        conf = _read_json(shared)
-        key = (conf.get("apiKey") or conf.get("api_key") or "").strip()
-        if key:
-            return key
-
+    if base:
+        for name in ("google/ads_adc.json", "google/gsc_adc.json", "google/ga_adc.json"):
+            p = base / name
+            if p.is_file():
+                return p
     raise GooglePsiError(
-        "找不到 Google PageSpeed API Key。"
-        "请在工具配置中填写，或写入 credentials/google/api_key.json（可与其它 Google Cloud API Key 工具共用）。"
+        "未找到 Google Ads 共用 ADC。请先完成 Google Ads 授权，并在本工具配置中点「一键就绪」。"
     )
+
+
+def refresh_access_token(path: Path | None = None) -> str:
+    adc = json.loads((path or adc_path()).read_text(encoding="utf-8-sig"))
+    if adc.get("type") != "authorized_user":
+        raise GooglePsiError("ADC 类型不是 authorized_user")
+    body = urllib.parse.urlencode(
+        {
+            "client_id": adc["client_id"],
+            "client_secret": adc["client_secret"],
+            "refresh_token": adc["refresh_token"],
+            "grant_type": "refresh_token",
+        }
+    ).encode()
+    req = urllib.request.Request(
+        "https://oauth2.googleapis.com/token", data=body, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as resp:
+            tok = json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:400]
+        raise GooglePsiError(f"刷新 access token 失败 HTTP {exc.code}: {detail}") from exc
+    access = (tok.get("access_token") or "").strip()
+    if not access:
+        raise GooglePsiError("token 响应缺少 access_token")
+    return access
 
 
 def is_configured() -> bool:
     try:
-        resolve_api_key()
+        adc_path()
         return True
     except GooglePsiError:
         return False
@@ -114,8 +106,7 @@ def _crux_block(experience: dict[str, Any] | None) -> dict[str, Any]:
     if not experience:
         return {}
     metrics_out: dict[str, Any] = {}
-    raw_metrics = experience.get("metrics") or {}
-    for mid, body in raw_metrics.items():
+    for mid, body in (experience.get("metrics") or {}).items():
         if not isinstance(body, dict):
             continue
         metrics_out[mid] = {
@@ -194,24 +185,23 @@ def summarize_psi(payload: dict[str, Any], req: AnalyzeRequest) -> AnalyzeResult
         details = audit.get("details") if isinstance(audit.get("details"), dict) else {}
         dtype = (details or {}).get("type")
         score = audit.get("score")
-        # opportunity：有改进空间（score < 1）；diagnostic：诊断项
-        if dtype == "opportunity" and score is not None and float(score) < 1:
+        try:
+            bad = score is not None and float(score) < 1
+        except (TypeError, ValueError):
+            bad = False
+        if dtype == "opportunity" and bad:
             opportunities.append(_audit_opportunity(audit))
-        elif dtype == "diagnostic" and score is not None and float(score) < 1:
+        elif dtype == "diagnostic" and bad:
             diagnostics.append(_audit_opportunity(audit))
 
-    opportunities.sort(
-        key=lambda o: (o.savings_ms is None, -(o.savings_ms or 0.0)),
-    )
+    opportunities.sort(key=lambda o: (o.savings_ms is None, -(o.savings_ms or 0.0)))
 
-    warnings: list[str] = []
-    for w in lh.get("runWarnings") or []:
-        warnings.append(str(w))
+    warnings: list[str] = [str(w) for w in (lh.get("runWarnings") or [])]
     runtime_error = lh.get("runtimeError")
     if isinstance(runtime_error, dict) and runtime_error.get("message"):
         warnings.append(str(runtime_error.get("message")))
 
-    result = AnalyzeResult(
+    return AnalyzeResult(
         provider="google",
         url=req.url,
         final_url=lh.get("finalUrl") or payload.get("id"),
@@ -226,26 +216,24 @@ def summarize_psi(payload: dict[str, Any], req: AnalyzeRequest) -> AnalyzeResult
         warnings=warnings,
         raw=payload if req.include_raw else None,
     )
-    return result
 
 
 def run_pagespeed(req: AnalyzeRequest) -> AnalyzeResult:
     strategy = normalize_strategy(req.strategy)
     categories = normalize_categories(req.categories)
-    params: list[tuple[str, str]] = [
-        ("url", req.url),
-        ("strategy", strategy),
-    ]
+    params: list[tuple[str, str]] = [("url", req.url), ("strategy", strategy)]
     for cat in categories:
         params.append(("category", cat))
     if req.locale:
         params.append(("locale", req.locale.strip()))
 
-    key = resolve_api_key()
-    params.append(("key", key))
-
+    token = refresh_access_token()
     url = f"{API_ENDPOINT}?{urllib.parse.urlencode(params)}"
-    http_req = urllib.request.Request(url, method="GET")
+    http_req = urllib.request.Request(
+        url,
+        method="GET",
+        headers={"Authorization": f"Bearer {token}"},
+    )
     try:
         with urllib.request.urlopen(
             http_req, timeout=180, context=ssl.create_default_context()
@@ -254,6 +242,12 @@ def run_pagespeed(req: AnalyzeRequest) -> AnalyzeResult:
             payload = json.loads(raw) if raw else {}
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:800]
+        if exc.code == 403 and "scope" in detail.lower():
+            raise GooglePsiError(
+                "PageSpeed API 拒绝访问：ADC scope 不足（需要 openid）。"
+                "请在本工具配置中点「补授权」，完成后再分析。"
+                f" 详情：{detail}"
+            ) from exc
         raise GooglePsiError(f"PageSpeed API HTTP {exc.code}: {detail}") from exc
     except urllib.error.URLError as exc:
         raise GooglePsiError(f"PageSpeed API 网络错误: {exc}") from exc
@@ -270,7 +264,7 @@ class GooglePageSpeedProvider:
             id=self.id,
             name="Google PageSpeed Insights",
             configured=ok,
-            description="Lighthouse 实验室数据 + CrUX 真实用户体验（pagespeed.web.dev）",
+            description="Lighthouse + CrUX；鉴权沿用 Google Ads 共用 ADC（Bearer）",
             status="ready" if ok else "missing_credentials",
         )
 

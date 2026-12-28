@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
 """网页性能分析 MCP（零依赖 stdio JSON-RPC）。
 
-主做页面性能 / 前端质量分析；Google PageSpeed Insights 为第一个 provider，
-后续可扩展 Bing 及其它分析 API，MCP 工具名保持稳定。
-
-凭据由磁帧鱼 Deploy 注入：
-  - PAGESPEED_PROVIDER / GOOGLE_PSI_API_KEY（及可选 GOOGLE_API_KEY）
-  - 或 CIZHENYU_AUTH_DIR/pagespeed.json、google/api_key.json
-禁止在代码或仓库中写入密钥。
+鉴权：沿用 Google Ads 共用 ADC（Deploy auth.provider=google-ads）。
+禁止在仓库写入密钥；不使用 Cloud API Key 粘贴路径。
 """
 
 from __future__ import annotations
@@ -19,14 +14,29 @@ from typing import Any
 
 from providers import AnalyzeRequest, analyze, list_providers
 from providers.base import VALID_CATEGORIES, VALID_STRATEGIES
+from providers.google_psi import adc_path, is_configured
 
 SERVER_NAME = "pagespeed"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "2.0.0"
 
 
 def perf_list_providers() -> dict[str, Any]:
     items = [asdict(p) for p in list_providers()]
-    return {"providers": items, "default": "google"}
+    adc = None
+    try:
+        adc = str(adc_path()).replace("\\", "/")
+    except Exception:  # noqa: BLE001
+        pass
+    return {
+        "providers": items,
+        "default": "google",
+        "auth": {
+            "provider": "google-ads",
+            "adcConfigured": is_configured(),
+            "adcPath": adc,
+            "hint": "在 Deploy 本工具配置中点「一键就绪」沿用 Ads；scope 不足时补授权。",
+        },
+    }
 
 
 def perf_analyze(
@@ -56,14 +66,12 @@ def perf_analyze_both(
     locale: str | None = None,
     provider: str | None = None,
 ) -> dict[str, Any]:
-    """一次返回 mobile + desktop（对齐 pagespeed.web.dev 双端视图）。"""
     mobile = perf_analyze(
         url=url,
         strategy="mobile",
         categories=categories,
         locale=locale,
         provider=provider,
-        include_raw=False,
     )
     desktop = perf_analyze(
         url=url,
@@ -71,7 +79,6 @@ def perf_analyze_both(
         categories=categories,
         locale=locale,
         provider=provider,
-        include_raw=False,
     )
     return {"url": url, "mobile": mobile, "desktop": desktop}
 
@@ -79,52 +86,39 @@ def perf_analyze_both(
 TOOLS = {
     "perf_list_providers": {
         "fn": perf_list_providers,
-        "desc": "列出已接入的网页性能分析 provider（当前含 Google PageSpeed Insights；后续可扩展）。",
+        "desc": "列出网页性能分析 provider，以及 Google Ads ADC 鉴权状态。",
         "schema": {"type": "object", "properties": {}, "required": []},
     },
     "perf_analyze": {
         "fn": perf_analyze,
         "desc": (
-            "分析单个 URL 的网页性能与前端质量（默认 Google PageSpeed Insights）。"
-            "返回 Lighthouse 分类分数、核心 Web Vitals、优化建议与 CrUX 实地数据摘要。"
+            "分析 URL 的网页性能与前端质量（Google PageSpeed Insights，沿用 Ads ADC）。"
             f" strategy: {', '.join(VALID_STRATEGIES)}；"
             f" categories: {', '.join(VALID_CATEGORIES)}。"
         ),
         "schema": {
             "type": "object",
             "properties": {
-                "url": {"type": "string", "description": "要分析的完整 URL"},
+                "url": {"type": "string"},
                 "strategy": {
                     "type": "string",
                     "enum": list(VALID_STRATEGIES),
                     "default": "mobile",
-                    "description": "mobile 或 desktop",
                 },
                 "categories": {
                     "type": "array",
                     "items": {"type": "string", "enum": list(VALID_CATEGORIES)},
-                    "description": "Lighthouse 类别；默认四项全开",
                 },
-                "locale": {
-                    "type": "string",
-                    "description": "结果本地化语言，如 zh / en",
-                },
-                "provider": {
-                    "type": "string",
-                    "description": "分析 provider，默认 google",
-                },
-                "include_raw": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "是否附带完整 API 原始 JSON（体积大，默认否）",
-                },
+                "locale": {"type": "string"},
+                "provider": {"type": "string"},
+                "include_raw": {"type": "boolean", "default": False},
             },
             "required": ["url"],
         },
     },
     "perf_analyze_both": {
         "fn": perf_analyze_both,
-        "desc": "同时跑 mobile + desktop 性能分析（对齐 PageSpeed Insights 网页双端结果）。",
+        "desc": "同时跑 mobile + desktop 性能分析。",
         "schema": {
             "type": "object",
             "properties": {
